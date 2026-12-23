@@ -26,6 +26,13 @@ if TYPE_CHECKING:
     from airflow.providers.common.compat.sdk import Context
 
 
+def is_continue_wait(response: Any) -> bool:
+    """
+    Whether Cube asks to send the same request again, as it needs more time.
+    """
+    return isinstance(response, dict) and "Continue wait" in str(response.get("error"))
+
+
 class CubeBaseOperator(BaseOperator):
     """
     Calls Cube's REST API endpoint to execute an action.
@@ -113,7 +120,7 @@ class CubeQueryOperator(CubeBaseOperator):
         elapsed_time = 0
         while not self.timeout or elapsed_time <= self.timeout:
             data = super().execute(context)
-            if "error" in data.keys() and "Continue wait" in data["error"]:
+            if is_continue_wait(data):
                 self.log.info(f"Continue wait error. Sleeping {self.wait} sec.")
                 time.sleep(self.wait)
                 elapsed_time += self.wait
@@ -129,6 +136,10 @@ class CubeQueryOperator(CubeBaseOperator):
 class CubeBuildOperator(CubeBaseOperator):
     """
     Performs Cube's pre-aggregations build.
+
+    Cube can answer with `Continue wait` while it prepares the build jobs. The operator
+    repeats the request until the jobs are queued, also when `complete` is False. Set the
+    `execution_timeout` of the task to limit this time.
 
     :param cube_conn_id: connection to run the operator with
     :param headers: the HTTP headers to be added to the request
@@ -169,6 +180,11 @@ class CubeBuildOperator(CubeBaseOperator):
 
     def execute(self, context: Context) -> Any:
         tokens = super().execute(context)
+        while is_continue_wait(tokens):
+            self.log.info(f"Continue wait error. Sleeping {self.wait} sec.")
+            time.sleep(self.wait)
+            tokens = super().execute(context)
+
         if not self.complete:
             return tokens
 

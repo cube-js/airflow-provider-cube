@@ -320,6 +320,42 @@ class TestCubeBuildOperator:
             payload = op.execute(context={})
             assert payload["data"] == "mocked response"
 
+    @pytest.mark.parametrize("complete", [False, True])
+    def test_continue_wait(self, complete):
+        with requests_mock.Mocker() as m:
+            m.post(
+                "https://example.cube.dev/cubejs-api/v1/pre-aggregations/jobs",
+                [
+                    {"json": {"error": "Continue wait"}, "status_code": 200},
+                    {"json": {"error": "Continue wait"}, "status_code": 200},
+                    {"json": response_tokens, "status_code": 200},
+                    {"json": response_status_done, "status_code": 200},
+                ],
+            )
+            op = CubeBuildOperator(
+                task_id="build_op",
+                cube_conn_id="cube_test",
+                headers={},
+                selector={},
+                complete=complete,
+                wait=0,
+            )
+            payload = op.execute(context={})
+
+            requests = [r.json() for r in m.request_history]
+            post = {"action": "post", "selector": {}}
+            if complete:
+                assert payload is True
+                assert requests == [
+                    post,
+                    post,
+                    post,
+                    {"action": "get", "resType": "object", "tokens": response_tokens},
+                ]
+            else:
+                assert payload == response_tokens
+                assert requests == [post, post, post]
+
     def test_completed_missing_partition(self):
         with requests_mock.Mocker() as m:
             m.post(
